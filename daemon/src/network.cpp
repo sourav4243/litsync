@@ -41,6 +41,14 @@ SyncCommand parseCommand(const std::string &header){
     return cmd;
 }
 
+// filename comes from network, only allow a plain name inside sync folder (no "../", no "/")
+bool isSafeFilename(const std::string& filename){
+    if(filename.empty() || filename == "." || filename == "..") return false;
+    if(filename.find('/') != std::string::npos) return false;
+    if(filename.find('\0') != std::string::npos) return false;
+    return true;
+}
+
 NetworkManager::NetworkManager() : server_fd(-1), is_running(false) {}
 
 NetworkManager::~NetworkManager(){
@@ -151,7 +159,11 @@ void NetworkManager::listenForConnections(SyncManager& syncManager, const std::s
 
                 waiting_printed = false;    // reset flag
 
-                if(cmd.action == "UPLOAD"){
+                if(!isSafeFilename(cmd.filename)){
+                    std::cerr << "[Network] Rejected unsafe filename: " << cmd.filename << std::endl;
+                }
+
+                else if(cmd.action == "UPLOAD"){
                     // std::cout << "Muting inotify for: " << cmd.filename << std::endl;
                     syncManager.ignoreFile(cmd.filename);     // lock and add file to ignore list
 

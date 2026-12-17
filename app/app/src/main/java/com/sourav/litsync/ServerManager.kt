@@ -57,53 +57,57 @@ class ServerManager(private val folderPath: String) {
                             // tell watcher to ignore this file
                             LitSyncState.filesBeingReceived.add(fileName)
 
-                            val tmpFile = File(folderPath, "$fileName.tmp")
+                            // hidden tmp file, watcher skips it
+                            val tmpFile = File(folderPath, ".$fileName${LitSyncState.TMP_SUFFIX}")
 
                             var totalRead = 0L
                             var transferComplete = false
 
-                            // stream raw file bytes directly to android hard drive
-                            FileOutputStream(tmpFile).use{ fos ->
-                                val buffer = ByteArray(4096)
-                                var bytesRead: Int
+                            try {
+                                // stream raw file bytes directly to android hard drive
+                                FileOutputStream(tmpFile).use{ fos ->
+                                    val buffer = ByteArray(4096)
+                                    var bytesRead: Int
 
-                                while(totalRead < size){
-                                    // only read exactly what we need so we don't block forever
-                                    val toRead = minOf(buffer.size.toLong(), size - totalRead).toInt()
-                                    bytesRead = inputStream.read(buffer, 0, toRead)
-                                    if(bytesRead == -1) break
+                                    while(totalRead < size){
+                                        // only read exactly what we need so we don't block forever
+                                        val toRead = minOf(buffer.size.toLong(), size - totalRead).toInt()
+                                        bytesRead = inputStream.read(buffer, 0, toRead)
+                                        if(bytesRead == -1) break
 
-                                    fos.write(buffer, 0, bytesRead)
-                                    totalRead += bytesRead
+                                        fos.write(buffer, 0, bytesRead)
+                                        totalRead += bytesRead
+                                    }
+
+                                    transferComplete = totalRead >= size
                                 }
-
-                                transferComplete = totalRead >= size
+                            } catch (e: Exception) {
+                                // connection reset mid-transfer, treat as incomplete
+                                println("[ServerManager] Transfer error: ${e.message}")
+                                transferComplete = false
                             }
 
-                            if(transferComplete){
-                                // atomic: tmp -> real name
-                                tmpFile.renameTo(targetFile)
+                            // atomic: tmp -> real name. watcher unlocks the file when it sees the rename
+                            if(transferComplete && tmpFile.renameTo(targetFile)){
                                 println("[ServerManager] Successfully saved linux push: $fileName")
                             } else {
-                                // partial transfer: discard silently
+                                // partial transfer: discard and unlock, real file never touched so no event will come
                                 tmpFile.delete()
+                                LitSyncState.filesBeingReceived.remove(fileName)
                                 println("[ServerManager] Incomplete transfer, discarded: $fileName")
                             }
-
-                            // file saved. unignore now
-                            LitSyncState.filesBeingReceived.remove(fileName)
                         }
 
                         "DELETE" -> {
                             if(targetFile.exists()){
-                                // tell watcher to ignore this file
+                                // tell watcher to ignore this file, watcher unlocks it when it sees the delete
                                 LitSyncState.filesBeingReceived.add(fileName)
 
-                                targetFile.delete()
-                                println("[ServerManager] Deleted file via linux command: $fileName")
-
-                                // unignore file
-                                LitSyncState.filesBeingReceived.remove(fileName)
+                                if(targetFile.delete()){
+                                    println("[ServerManager] Deleted file via linux command: $fileName")
+                                } else {
+                                    LitSyncState.filesBeingReceived.remove(fileName)
+                                }
                             }
                         }
                     }

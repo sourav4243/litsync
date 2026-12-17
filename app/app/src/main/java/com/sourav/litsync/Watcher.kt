@@ -15,12 +15,15 @@ class Watcher(
 
         val affectedFile = File(directoryPath, path)
 
+        // tmp files of incoming transfers are never synced
+        if(affectedFile.name.endsWith(LitSyncState.TMP_SUFFIX)) return
+
         // android's FileObserver uses bitmasks, so we isolate the core event type
         when(event and ALL_EVENTS){
 
             CLOSE_WRITE, MOVED_TO -> {
-                // if server is downloading this file, IGNORE it
-                if(LitSyncState.filesBeingReceived.contains(affectedFile.name)){
+                // if server is downloading this file, IGNORE it and unlock it (tmp renamed to real name)
+                if(LitSyncState.filesBeingReceived.remove(affectedFile.name)){
                     println("[Watcher] Ignoring incoming files: ${affectedFile.name}")
                     return
                 }
@@ -28,6 +31,11 @@ class Watcher(
                 onFileChange("UPLOAD", affectedFile)
             }
             DELETE, MOVED_FROM -> {
+                // if server deleted this file on linux's command, IGNORE it and unlock it
+                if(LitSyncState.filesBeingReceived.remove(affectedFile.name)){
+                    println("[Watcher] Ignoring remote deletion: ${affectedFile.name}")
+                    return
+                }
                 println("[Watcher] File removed: $path")
                 onFileChange("DELETE", affectedFile)
             }

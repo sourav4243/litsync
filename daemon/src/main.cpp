@@ -35,8 +35,12 @@ int main(){
     }
 
     // set up the directory we want LitSync to watch
-    if(!std::filesystem::exists(path_to_watch)){
-        std::filesystem::create_directory(path_to_watch);
+    // error_code version doesn't throw (e.g. no permission), print a clear error instead of crashing
+    std::error_code ec;
+    std::filesystem::create_directories(path_to_watch, ec);
+    if(ec){
+        std::cerr << "[Error] Could not create sync folder " << path_to_watch << ": " << ec.message() << std::endl;
+        return 1;
     }
     
     SyncManager syncManager;    // create state and pass to thread

@@ -19,6 +19,7 @@ class SyncService : Service() {
     // give the service its own background thread pool
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var activeWatcher: Watcher? = null
+    private var engineJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -48,7 +49,13 @@ class SyncService : Service() {
     }
 
     private fun startSyncEngine(){
-        serviceScope.launch {
+        // onStartCommand runs every time app is opened, don't start a second engine
+        if (engineJob?.isActive == true) {
+            println("[SyncService] Engine already running, skipping start.")
+            return
+        }
+
+        engineJob = serviceScope.launch {
             // get folder path
             val folderPath = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).absolutePath + "/LitSync"
             val folder = File(folderPath)

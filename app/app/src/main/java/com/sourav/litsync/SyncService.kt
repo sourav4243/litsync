@@ -54,6 +54,11 @@ class SyncService : Service() {
             val folder = File(folderPath)
             if (!folder.exists()) folder.mkdirs()
 
+            // remove tmp files left behind if app was killed mid-transfer last time
+            folder.listFiles()?.filter { it.name.endsWith(LitSyncState.TMP_SUFFIX) }?.forEach {
+                if (it.delete()) println("[SyncService] Removed leftover tmp file: ${it.name}")
+            }
+
             LitSyncState.folderPath.value = folderPath
 
             // start Android TCP server in background (for receiving files)

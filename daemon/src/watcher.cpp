@@ -38,10 +38,16 @@ void Watcher::start(const std::string& path_to_watch, SyncManager& syncManager, 
             if(event->len){
                 std::string filename = event->name;
 
+                // tmp files of incoming transfers are never synced
+                if(isTempFile(filename)){
+                    i += EVENT_SIZE + event->len;
+                    continue;
+                }
+
                 // Check the SyncManager to see if the netwrok thread is currently downloading this file.
                 if(syncManager.isIgnored(filename)){
-                    // if OS tells us the file is completely closed, the network download is finished!
-                    if((event->mask & IN_CLOSE_WRITE) || (event->mask & IN_DELETE)){
+                    // tmp file renamed to real name (IN_MOVED_TO) or file deleted, the network operation is finished!
+                    if((event->mask & IN_CLOSE_WRITE) || (event->mask & IN_MOVED_TO) || (event->mask & IN_DELETE)){
                         std::cout << "[Watcher] Network finished operation, unlocking: " << filename << std::endl;
                         syncManager.unignoreFile(filename);
                     }

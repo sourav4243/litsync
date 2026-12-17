@@ -10,6 +10,7 @@
 #include <arpa/inet.h>  // provided functions to manipulate ip addresses
 #include <filesystem>   // to handle file sizes
 #include <iomanip>
+#include <cerrno>
 
 // struct to hold pased command
 struct SyncCommand {
@@ -39,6 +40,29 @@ SyncCommand parseCommand(const std::string &header){
     }
 
     return cmd;
+}
+
+// filename comes from network, only allow a plain name inside sync folder (no "../", no "/")
+bool isSafeFilename(const std::string& filename){
+    if(filename.empty() || filename == "." || filename == "..") return false;
+    if(filename.find('/') != std::string::npos) return false;
+    if(filename.find('\0') != std::string::npos) return false;
+    return true;
+}
+
+// send() can write only part of the data, keep sending until all bytes are out
+// MSG_NOSIGNAL: if phone closed the socket, return error instead of SIGPIPE killing the daemon
+bool sendAll(int sock, const char* data, size_t len){
+    while(len > 0){
+        ssize_t sent = send(sock, data, len, MSG_NOSIGNAL);
+        if(sent < 0){
+            if(errno == EINTR) continue;
+            return false;
+        }
+        data += sent;
+        len -= sent;
+    }
+    return true;
 }
 
 NetworkManager::NetworkManager() : server_fd(-1), is_running(false) {}
@@ -118,7 +142,12 @@ void NetworkManager::listenForConnections(SyncManager& syncManager, const std::s
             std::cerr<<"[Network] Error: Accept failed!\n";
             return;
         }
-    
+
+        // if phone goes silent (wifi drop without proper disconnect), give up read after 10 sec instead of blocking forever
+        struct timeval timeout;
+        timeout.tv_sec = 10;
+        timeout.tv_usec = 0;
+        setsockopt(new_socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 
         // extract android's ip address
         char client_ip[INET_ADDRSTRLEN];
@@ -151,13 +180,17 @@ void NetworkManager::listenForConnections(SyncManager& syncManager, const std::s
 
                 waiting_printed = false;    // reset flag
 
-                if(cmd.action == "UPLOAD"){
+                if(!isSafeFilename(cmd.filename)){
+                    std::cerr << "[Network] Rejected unsafe filename: " << cmd.filename << std::endl;
+                }
+
+                else if(cmd.action == "UPLOAD"){
                     // std::cout << "Muting inotify for: " << cmd.filename << std::endl;
                     syncManager.ignoreFile(cmd.filename);     // lock and add file to ignore list
 
                     // path where the file will be saved
                     std::string filepath = sync_folder + "/" + cmd.filename;
-                    std::string tmp_path = filepath + ".tmp";  // write in tmp file first
+                    std::string tmp_path = sync_folder + "/." + cmd.filename + TMP_SUFFIX;  // hidden tmp file, watcher skips it
                     
                     std::ofstream outfile(tmp_path, std::ios::binary);
 
@@ -177,7 +210,7 @@ void NetworkManager::listenForConnections(SyncManager& syncManager, const std::s
                         // loop and download the rest of the file chunks
                         while(total_received < cmd.filesize){
                             int bytes_read = read(new_socket, buffer, sizeof(buffer));
-                            if(bytes_read < 0) break;   // network error or client disconnected early
+                            if(bytes_read <= 0) break;  // 0 = client disconnected early, -1 = network error or timeout
 
                             outfile.write(buffer, bytes_read);
                             total_received += bytes_read;
@@ -199,18 +232,26 @@ void NetworkManager::listenForConnections(SyncManager& syncManager, const std::s
                         std::cout << std::endl; // lock in the finished progress bar
                         outfile.close();
 
-                        // only rename to real name if got complete data
-                        if(total_received >= cmd.filesize){
-                            std::filesystem::rename(tmp_path, filepath);
+                        // only rename to real name if got complete data and disk write didn't fail (e.g. disk full)
+                        // error_code versions don't throw, an uncaught throw here kills the whole daemon
+                        std::error_code ec;
+                        if(total_received >= cmd.filesize && outfile){
+                            std::filesystem::rename(tmp_path, filepath, ec);
+                        }
+
+                        if(total_received >= cmd.filesize && outfile && !ec){
                             std::cout << "[Watcher] Successfully saved: " << cmd.filename << std::endl;
                         } else {
-                            // partial transfer: delete the .tmp and give log on terminal
-                            std::filesystem::remove(tmp_path);
+                            // partial or failed transfer: delete the .tmp and give log on terminal
+                            if(ec) std::cerr << "[Network] Error: Could not save file: " << ec.message() << std::endl;
+                            std::filesystem::remove(tmp_path, ec);
+                            syncManager.unignoreFile(cmd.filename);    // real file never touched, no event will unlock it
                             std::cerr << "[Network] Incomplete transfer, discarded: " << cmd.filename << std::endl;
                         }
 
                     } else {
-                        std::cerr << "[Netowork] Error: Could not open tmp file for writing: " << tmp_path << std::endl;
+                        syncManager.unignoreFile(cmd.filename);
+                        std::cerr << "[Network] Error: Could not open tmp file for writing: " << tmp_path << std::endl;
                     }
                 }
 
@@ -220,11 +261,14 @@ void NetworkManager::listenForConnections(SyncManager& syncManager, const std::s
 
                     std::string filepath = sync_folder + "/" + cmd.filename;
 
-                    // std::filesystem::remove deleted file from hard drive
-                    if(std::filesystem::remove(filepath)){
+                    // std::filesystem::remove deleted file from hard drive (error_code version doesn't throw)
+                    std::error_code ec;
+                    if(std::filesystem::remove(filepath, ec)){
                         std::cout << "[Network] Successfully deleted " << cmd.filename << " from disk!\n";
                     } else {
-                        std::cout << "[Network] File not found or already deleted: " << filepath << std::endl;
+                        syncManager.unignoreFile(cmd.filename);    // nothing deleted, no event will unlock it
+                        if(ec) std::cerr << "[Network] Error: Could not delete " << filepath << ": " << ec.message() << std::endl;
+                        else std::cout << "[Network] File not found or already deleted: " << filepath << std::endl;
                     }
 
                     // we do not unignore it here. let OS do it to prevent race condition.
@@ -290,18 +334,30 @@ bool NetworkManager::sendFile(const std::string& filepath, const std::string& ta
 
     std::cout << "[Network-Client] Connected to " << target_ip << ":" << target_port << std::endl;
 
+    // if phone goes silent mid-send, give up after 10 sec instead of blocking watcher forever
+    struct timeval timeout;
+    timeout.tv_sec = 10;
+    timeout.tv_usec = 0;
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+
     // send the LitSync Protocol Header
     std::string header = "UPLOAD|" + filename + "|" + std::to_string(filesize) + "\n";
-    send(sock, header.c_str(), header.length(), 0);
-
-    // send the file data in chunks
-    char buffer[4096];
-    while(file.read(buffer, sizeof(buffer))){
-        send(sock, buffer, file.gcount(), 0);
+    if(!sendAll(sock, header.c_str(), header.length())){
+        std::cerr << "[Network-Client] Error: Failed to send header for " << filename << std::endl;
+        close(sock);
+        return false;
     }
-    // send any remaining bytes that didn't fill the last buffer completely
-    if(file.gcount() > 0){
-        send(sock, buffer, file.gcount(), 0);
+
+    // send the file data in chunks (last chunk can be smaller than buffer)
+    char buffer[4096];
+    while(file){
+        file.read(buffer, sizeof(buffer));
+        std::streamsize n = file.gcount();
+        if(n > 0 && !sendAll(sock, buffer, n)){
+            std::cerr << "[Network-Client] Error: Connection lost while sending " << filename << std::endl;
+            close(sock);
+            return false;
+        }
     }
 
     std::cout << "[Network-Client] Successfully sent " << filename << " to network\n";
@@ -336,7 +392,11 @@ bool NetworkManager::sendDelete(const std::string& filename, const std::string& 
 
     // send DELETE command through LitSync protocol
     std::string header = "DELETE|" + filename + "|0\n";
-    send(sock, header.c_str(), header.length(), 0);
+    if(!sendAll(sock, header.c_str(), header.length())){
+        std::cerr << "[Network-Client] Error: Failed to send DELETE for " << filename << std::endl;
+        close(sock);
+        return false;
+    }
 
     std::cout << "[Network-Client] Successfully sent DELETE command for " << filename << std::endl;
 

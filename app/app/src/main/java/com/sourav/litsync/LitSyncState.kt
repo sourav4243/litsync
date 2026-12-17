@@ -5,6 +5,9 @@ import java.util.Collections
 
 // a global singleton object that both ui and background service can see
 object LitSyncState {
+    // incoming files are written as ".<name>.litsync-tmp" first, watcher must skip them
+    const val TMP_SUFFIX = ".litsync-tmp"
+
     val folderPath = MutableStateFlow("Initializing...")
     val serverAddress = MutableStateFlow("Searching for Linux Server...")
 

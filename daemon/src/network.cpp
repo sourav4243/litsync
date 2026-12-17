@@ -126,7 +126,12 @@ void NetworkManager::listenForConnections(SyncManager& syncManager, const std::s
             std::cerr<<"[Network] Error: Accept failed!\n";
             return;
         }
-    
+
+        // if phone goes silent (wifi drop without proper disconnect), give up read after 10 sec instead of blocking forever
+        struct timeval timeout;
+        timeout.tv_sec = 10;
+        timeout.tv_usec = 0;
+        setsockopt(new_socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 
         // extract android's ip address
         char client_ip[INET_ADDRSTRLEN];
@@ -189,7 +194,7 @@ void NetworkManager::listenForConnections(SyncManager& syncManager, const std::s
                         // loop and download the rest of the file chunks
                         while(total_received < cmd.filesize){
                             int bytes_read = read(new_socket, buffer, sizeof(buffer));
-                            if(bytes_read < 0) break;   // network error or client disconnected early
+                            if(bytes_read <= 0) break;  // 0 = client disconnected early, -1 = network error or timeout
 
                             outfile.write(buffer, bytes_read);
                             total_received += bytes_read;

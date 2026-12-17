@@ -157,7 +157,7 @@ void NetworkManager::listenForConnections(SyncManager& syncManager, const std::s
 
                     // path where the file will be saved
                     std::string filepath = sync_folder + "/" + cmd.filename;
-                    std::string tmp_path = filepath + ".tmp";  // write in tmp file first
+                    std::string tmp_path = sync_folder + "/." + cmd.filename + TMP_SUFFIX;  // hidden tmp file, watcher skips it
                     
                     std::ofstream outfile(tmp_path, std::ios::binary);
 
@@ -206,11 +206,13 @@ void NetworkManager::listenForConnections(SyncManager& syncManager, const std::s
                         } else {
                             // partial transfer: delete the .tmp and give log on terminal
                             std::filesystem::remove(tmp_path);
+                            syncManager.unignoreFile(cmd.filename);    // real file never touched, no event will unlock it
                             std::cerr << "[Network] Incomplete transfer, discarded: " << cmd.filename << std::endl;
                         }
 
                     } else {
-                        std::cerr << "[Netowork] Error: Could not open tmp file for writing: " << tmp_path << std::endl;
+                        syncManager.unignoreFile(cmd.filename);
+                        std::cerr << "[Network] Error: Could not open tmp file for writing: " << tmp_path << std::endl;
                     }
                 }
 
@@ -224,6 +226,7 @@ void NetworkManager::listenForConnections(SyncManager& syncManager, const std::s
                     if(std::filesystem::remove(filepath)){
                         std::cout << "[Network] Successfully deleted " << cmd.filename << " from disk!\n";
                     } else {
+                        syncManager.unignoreFile(cmd.filename);    // nothing deleted, no event will unlock it
                         std::cout << "[Network] File not found or already deleted: " << filepath << std::endl;
                     }
 

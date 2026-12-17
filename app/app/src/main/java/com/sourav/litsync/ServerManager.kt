@@ -26,6 +26,13 @@ class ServerManager(private val folderPath: String) {
         }
     }
 
+    // filename comes from network, only allow a plain name inside sync folder (no "../", no "/")
+    private fun isSafeFileName(fileName: String): Boolean {
+        if(fileName.isEmpty() || fileName == "." || fileName == "..") return false
+        if(fileName.contains('/') || fileName.contains('\u0000')) return false
+        return true
+    }
+
     private fun handleClient(socket: Socket){
         try {
             socket.use{
@@ -47,6 +54,11 @@ class ServerManager(private val folderPath: String) {
                     val action = parts[0]
                     val fileName = parts[1]
                     val size = parts[2].toLongOrNull() ?: 0L
+
+                    if(!isSafeFileName(fileName)){
+                        println("[ServerManager] Rejected unsafe filename: $fileName")
+                        return
+                    }
 
                     val targetFile = File(folderPath, fileName)
 

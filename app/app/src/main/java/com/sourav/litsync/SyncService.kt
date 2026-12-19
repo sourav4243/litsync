@@ -82,7 +82,7 @@ class SyncService : Service() {
                 val serverFound = CompletableDeferred<Pair<String, Int>>()
 
                 // coroutine pauses here until it hears a UDP broadcast
-                val discovery = DiscoveryManager()
+                val discovery = DiscoveryManager(this@SyncService)
                 discovery.listenForServer { ip, port ->
                     // when server replies, complete the stop sign with the data
                     serverFound.complete(Pair(ip, port))

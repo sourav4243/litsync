@@ -1,16 +1,26 @@
 package com.sourav.litsync
 
+import android.content.Context
+import android.net.wifi.WifiManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 
-class DiscoveryManager {
+class DiscoveryManager(private val context: Context) {
     // use "suspend" function so this heavy network loop runs on a background thread (Dispatchers.IO) without freezing ui
     suspend fun listenForServer(onServerFound: (String, Int) -> Unit){
         withContext(Dispatchers.IO){
             var socket: DatagramSocket? = null
+
+            // many phones drop broadcast packets on wifi (esp. screen off) to save battery.
+            // hold a multicast lock only while searching so we still hear the daemon
+            val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val multicastLock = wifiManager.createMulticastLock("LitSyncDiscovery")
+            multicastLock.setReferenceCounted(false)
+
             try {
+                multicastLock.acquire()
                 // listen on port C++ daemon is shouting at
                 socket = DatagramSocket(8888)
                 socket.broadcast = true
@@ -45,6 +55,7 @@ class DiscoveryManager {
                 println("[Discovery] Error: ${e.message}")
             } finally {
                 socket?.close()
+                if (multicastLock.isHeld) multicastLock.release()
             }
         }
     }

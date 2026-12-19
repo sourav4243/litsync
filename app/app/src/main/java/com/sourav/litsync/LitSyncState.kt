@@ -14,5 +14,6 @@ object LitSyncState {
     // list to keep track of files currently being downloaded so watcher ignore them
     val filesBeingReceived: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
-    val isTransferring = java.util.concurrent.atomic.AtomicBoolean(false)
+    // number of uploads running right now (a single true/false flag breaks when files sync in parallel)
+    val activeTransfers = java.util.concurrent.atomic.AtomicInteger(0)
 }

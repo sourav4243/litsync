@@ -103,7 +103,7 @@ class SyncService : Service() {
                 val heartbeatJob = launch {
                     while (isActive) {
                         kotlinx.coroutines.delay(3000)  // ping every 3 seconds
-                        if (LitSyncState.isTransferring.get()) {
+                        if (LitSyncState.activeTransfers.get() > 0) {
                             println("[SyncService] Transfer in progress, skipping hearbeat ping.")
                             continue
                         }
@@ -119,15 +119,19 @@ class SyncService : Service() {
                 // start watching for file changes
                 activeWatcher = Watcher(folderPath) { action, file ->
                     serviceScope.launch {
-                        LitSyncState.isTransferring.set(true)
-                        val success = if (action == "UPLOAD") {
-                            NetworkManager().sendFile(file, currentIp, currentPort)
-                        } else if (action == "DELETE") {
-                            NetworkManager().sendDeleteCommand(file.name, currentIp, currentPort)
-                        } else {
-                            true
+                        LitSyncState.activeTransfers.incrementAndGet()
+                        val success = try {
+                            if (action == "UPLOAD") {
+                                NetworkManager().sendFile(file, currentIp, currentPort)
+                            } else if (action == "DELETE") {
+                                NetworkManager().sendDeleteCommand(file.name, currentIp, currentPort)
+                            } else {
+                                true
+                            }
+                        } finally {
+                            // always count down, even if coroutine is cancelled mid-transfer
+                            LitSyncState.activeTransfers.decrementAndGet()
                         }
-                        LitSyncState.isTransferring.set(false)
 
                         if(!success){
                             println("[SyncService] Network request failed! Tripping wire...")

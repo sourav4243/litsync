@@ -15,8 +15,9 @@ class Watcher(
 
         val affectedFile = File(directoryPath, path)
 
-        // tmp files of incoming transfers are never synced
+        // tmp files of incoming transfers and editor/browser/android temp files are never synced
         if(affectedFile.name.endsWith(LitSyncState.TMP_SUFFIX)) return
+        if(LitSyncState.isJunkFile(affectedFile.name)) return
 
         // android's FileObserver uses bitmasks, so we isolate the core event type
         when(event and ALL_EVENTS){

@@ -1,3 +1,9 @@
 build/
 daemon/src/litsync_folder
 daemon/src/litsync_daemon
+
+# android signing key and signed apk output (never commit)
+*.jks
+*.keystore
+keystore.properties
+app/app/release/

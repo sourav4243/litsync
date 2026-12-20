@@ -44,8 +44,9 @@ Built entirely from scratch in C++ and Kotlin,
 ## Features
 * **True Two-Way Sync:** Drop a file on your PC, it appears on your phone. Save a file on your phone, it appears on your PC.
 * **Auto-Discovery:** Zero manual IP configuration. The daemon and app find each other instantly via UDP broadcasting.
-* **Dynamic Network Tracking:** Silent 3-second heartbeats keep the connection alive and track phone IP changes dynamically.
+* **Dynamic Network Tracking:** Silent 30-second heartbeats keep the connection alive and track phone IP changes dynamically.
 * **Resilient Background Engine:** An Android Foreground Service ensures files keep syncing even when the app is closed.
+* **Smart Ignore:** Temp files from editors, browsers and Android (`.swp`, `.crdownload`, `.part`, `.trashed-`, ...) are skipped, only finished files sync.
 * **Custom TCP Protocol:** Built on bare-metal sockets (`UPLOAD|filename|filesize`) for maximum local network transfer speeds.
 * **Cross-Version Android Support:** Gracefully handles modern Android 12+ "All Files Access" as well as Android 10 "Legacy Storage" restrictions.
 
@@ -95,7 +96,7 @@ The Android client listens for the Linux daemon, tracks local file changes, and 
 1. Storage permissions so it can read and write files. 
     * **Android 11+:** The app will prompt you to "Allow management of all files".
     * **Android 10 & below:** If the prompt does not appear, go to your phone's `Settings -> Apps -> LitSync -> Permissions` and manually grant **Storage** access. 
-2. Notification Permissoins
+2. Notification Permissions
 ---
 
 ## How to Use
@@ -104,9 +105,10 @@ Once both systems are running, the magic is completely invisible.
 
 1. Ensure both your Linux machine and Android phone are on the **same Wi-Fi network** (or use your phone as a mobile hotspot for the PC).
 2. Start the Linux daemon (`./litsync`).
+   * If your PC has a firewall (e.g. `ufw`), allow the daemon's port once: `sudo ufw allow 8080/tcp`
 3. Open the LitSync app on your phone. You will see the UI update to show it has connected to the Linux server.
 4. **Test the Sync:**
-   * **Linux -> Android:** Drop any photo, document, or video into the `litsync_folder` on your PC. Check your phone's `Documents/LitSync` folder—it's already there.
+   * **Linux -> Android:** Drop any photo, document, or video into the `~/LitSync` folder on your PC. Check your phone's `Documents/LitSync` folder—it's already there.
    * **Android -> Linux:** Save or move a file into your phone's `Documents/LitSync` folder. Watch your Linux terminal instantly report the successful transfer and save it to your PC.
 
 ---

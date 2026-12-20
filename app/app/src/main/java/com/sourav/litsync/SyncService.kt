@@ -15,10 +15,12 @@ import java.io.File
 
 class SyncService : Service() {
     private val CHANNEL_ID = "LitSyncChannel"
+    private val HEARTBEAT_INTERVAL_MS = 30_000L
 
     // give the service its own background thread pool
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var activeWatcher: Watcher? = null
+    private var engineJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -48,7 +50,13 @@ class SyncService : Service() {
     }
 
     private fun startSyncEngine(){
-        serviceScope.launch {
+        // onStartCommand runs every time app is opened, don't start a second engine
+        if (engineJob?.isActive == true) {
+            println("[SyncService] Engine already running, skipping start.")
+            return
+        }
+
+        engineJob = serviceScope.launch {
             // get folder path
             val folderPath = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).absolutePath + "/LitSync"
             val folder = File(folderPath)
@@ -75,7 +83,7 @@ class SyncService : Service() {
                 val serverFound = CompletableDeferred<Pair<String, Int>>()
 
                 // coroutine pauses here until it hears a UDP broadcast
-                val discovery = DiscoveryManager()
+                val discovery = DiscoveryManager(this@SyncService)
                 discovery.listenForServer { ip, port ->
                     // when server replies, complete the stop sign with the data
                     serverFound.complete(Pair(ip, port))
@@ -92,35 +100,41 @@ class SyncService : Service() {
                 // a tripwire to trigger if network dies
                 val connectionLost = CompletableDeferred<Unit>()
 
-                // start continuous heartbeat ping
+                // start continuous heartbeat ping.
+                // first ping right away so linux learns our ip immediately, then every 30 sec.
+                // every 3 sec woke the phone ~28,800 times a day. a failed upload still trips the wire instantly.
                 val heartbeatJob = launch {
                     while (isActive) {
-                        kotlinx.coroutines.delay(3000)  // ping every 3 seconds
-                        if (LitSyncState.isTransferring.get()) {
+                        if (LitSyncState.activeTransfers.get() > 0) {
                             println("[SyncService] Transfer in progress, skipping hearbeat ping.")
-                            continue
+                        } else {
+                            val isAlive = NetworkManager().sendPing(currentIp, currentPort)
+                            if (!isAlive) {
+                                println("[SyncService] Heartbeat lost! Tripping wire...")
+                                connectionLost.complete(Unit)   // trip the wire
+                                break
+                            }
                         }
-                        val isAlive = NetworkManager().sendPing(currentIp, currentPort)
-                        if (!isAlive) {
-                            println("[SyncService] Heartbeat lost! Tripping wire...")
-                            connectionLost.complete(Unit)   // trip the wire
-                            break
-                        }
+                        kotlinx.coroutines.delay(HEARTBEAT_INTERVAL_MS)
                     }
                 }
 
                 // start watching for file changes
                 activeWatcher = Watcher(folderPath) { action, file ->
                     serviceScope.launch {
-                        LitSyncState.isTransferring.set(true)
-                        val success = if (action == "UPLOAD") {
-                            NetworkManager().sendFile(file, currentIp, currentPort)
-                        } else if (action == "DELETE") {
-                            NetworkManager().sendDeleteCommand(file.name, currentIp, currentPort)
-                        } else {
-                            true
+                        LitSyncState.activeTransfers.incrementAndGet()
+                        val success = try {
+                            if (action == "UPLOAD") {
+                                NetworkManager().sendFile(file, currentIp, currentPort)
+                            } else if (action == "DELETE") {
+                                NetworkManager().sendDeleteCommand(file.name, currentIp, currentPort)
+                            } else {
+                                true
+                            }
+                        } finally {
+                            // always count down, even if coroutine is cancelled mid-transfer
+                            LitSyncState.activeTransfers.decrementAndGet()
                         }
-                        LitSyncState.isTransferring.set(false)
 
                         if(!success){
                             println("[SyncService] Network request failed! Tripping wire...")

@@ -38,8 +38,8 @@ void Watcher::start(const std::string& path_to_watch, SyncManager& syncManager, 
             if(event->len){
                 std::string filename = event->name;
 
-                // tmp files of incoming transfers are never synced
-                if(isTempFile(filename)){
+                // tmp files of incoming transfers and editor/browser temp files are never synced
+                if(isTempFile(filename) || isJunkFile(filename)){
                     i += EVENT_SIZE + event->len;
                     continue;
                 }

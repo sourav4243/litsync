@@ -15,6 +15,7 @@ import java.io.File
 
 class SyncService : Service() {
     private val CHANNEL_ID = "LitSyncChannel"
+    private val HEARTBEAT_INTERVAL_MS = 30_000L
 
     // give the service its own background thread pool
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -99,20 +100,22 @@ class SyncService : Service() {
                 // a tripwire to trigger if network dies
                 val connectionLost = CompletableDeferred<Unit>()
 
-                // start continuous heartbeat ping
+                // start continuous heartbeat ping.
+                // first ping right away so linux learns our ip immediately, then every 30 sec.
+                // every 3 sec woke the phone ~28,800 times a day. a failed upload still trips the wire instantly.
                 val heartbeatJob = launch {
                     while (isActive) {
-                        kotlinx.coroutines.delay(3000)  // ping every 3 seconds
                         if (LitSyncState.activeTransfers.get() > 0) {
                             println("[SyncService] Transfer in progress, skipping hearbeat ping.")
-                            continue
+                        } else {
+                            val isAlive = NetworkManager().sendPing(currentIp, currentPort)
+                            if (!isAlive) {
+                                println("[SyncService] Heartbeat lost! Tripping wire...")
+                                connectionLost.complete(Unit)   // trip the wire
+                                break
+                            }
                         }
-                        val isAlive = NetworkManager().sendPing(currentIp, currentPort)
-                        if (!isAlive) {
-                            println("[SyncService] Heartbeat lost! Tripping wire...")
-                            connectionLost.complete(Unit)   // trip the wire
-                            break
-                        }
+                        kotlinx.coroutines.delay(HEARTBEAT_INTERVAL_MS)
                     }
                 }
 
